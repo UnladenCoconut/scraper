@@ -1,4 +1,4 @@
-#!/usr/bin/env python 
+#!/usr/bin/env python3 
 
 from io import TextIOWrapper
 from tqdm import tqdm
@@ -128,7 +128,7 @@ def main():
                 e.drop_tree()
 
             with open(file_path,'w') as f:
-                f.write(url.geturl()  +'\n')
+                #f.write(url.geturl()  +'\n')
                 f.write(title + '\n\n')
 
                 extract_text(html_content,f) 
