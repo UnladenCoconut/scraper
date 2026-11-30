@@ -40,6 +40,8 @@ USER_AGENT = {
 
 TIMEOUT = 5.0 #seconds
 
+DATA_DIR = 'data/nordic-model-now'
+
 def sitemap_urls(url: str) -> list[ParseResult]:
     request = urllib.request.Request(url,headers=USER_AGENT)
     response = urllib.request.urlopen(request,timeout=TIMEOUT).read()
@@ -85,15 +87,15 @@ def main():
     for _,v in urls.items():
         count += len(v)
 
-    if os.path.exists('data'):
-        shutil.rmtree('data')
+    if os.path.exists(DATA_DIR):
+        shutil.rmtree(DATA_DIR)
 
 
     progress = tqdm(range(count))
 
     for (k,v) in urls.items():
         
-        os.makedirs(os.path.join('data',k),exist_ok=True)
+        os.makedirs(os.path.join(DATA_DIR,k),exist_ok=True)
 
         url: ParseResult
         for url in v:
@@ -117,7 +119,7 @@ def main():
             tqdm.write(f'{url.geturl()}')
             tqdm.write(f'\ttitle: {title}')
             file_name = urllib.parse.unquote(url.path.strip('/')).replace('/','-')
-            file_path = os.path.join('data',k,file_name+'.txt')
+            file_path = os.path.join(DATA_DIR,k,file_name+'.txt')
             tqdm.write(f'\tsave to "{file_path}"')
 
             
