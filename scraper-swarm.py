@@ -5,15 +5,14 @@ from tqdm import tqdm
 import urllib.parse
 import urllib.request
 
-import lxml
 from lxml import etree,html
 import urllib
-from urllib.parse import urlparse, ParseResult
-import re
+from urllib.parse import urlparse, ParseResult, unquote
 import os 
 import shutil
 
 from itertools import chain
+from pypdf import PdfReader
 
 from typing import Final, cast
 
@@ -31,7 +30,7 @@ USER_AGENT = {
 
 TIMEOUT = 5.0 #seconds
 
-DATA_DIR = 'data/swarm'
+DATA_DIR = 'data-swarm'
 
 def sitemap_urls(url: str) -> list[ParseResult]:
     request = urllib.request.Request(url,headers=USER_AGENT)
@@ -56,75 +55,97 @@ def extract_text(e: html.HtmlElement, f: TextIOWrapper):
 
 def main():
 
-    urls = dict() #key: name / root folder. use value.path as file name (replace / with -)
-
-    testimonial_urls = sitemap_urls(TESTIMONIAL_SITEMAP)
-    testimonial_urls = [url for url in testimonial_urls if re.match(r'^\/testimonial\/.+$',url.path)]
-    urls['testimonials'] = testimonial_urls
+    #urls = dict() #key: name / root folder. use value.path as file name (replace / with -)
 
     post_urls = sitemap_urls(POSTS_SITEMAP)
-    post_urls = [url for url in post_urls if re.match(r'^\/\d{4}\/\d{2}\/\d{2}\/.*$',url.path)]
-    urls['posts'] = post_urls
-
-    page_urls = sitemap_urls(PAGE_SITEMAP)
-    page_urls = [url for url in page_urls if re.match(r'^\/(myths-about-prostitution|facts-about-prostitution)\/.+$',url.path)]
-    urls['pages'] = page_urls
      
-    for k,v in urls.items():
-        print(f'{k}: {len(v)}')
 
     #count items for progress
-    count = 0
-    for _,v in urls.items():
-        count += len(v)
+    count = len(post_urls)
+    progress = tqdm(range(count))
 
     if os.path.exists(DATA_DIR):
         shutil.rmtree(DATA_DIR)
 
+    os.makedirs(os.path.join(DATA_DIR,'posts'),exist_ok=True)
+    os.makedirs(os.path.join(DATA_DIR,'downloads'),exist_ok=True)
+    os.makedirs(os.path.join(DATA_DIR,'downloads','text'),exist_ok=True)
 
-    progress = tqdm(range(count))
+    url: ParseResult
+    for url in post_urls:
+        progress.update()
+        progress.refresh()
 
-    for (k,v) in urls.items():
-        
-        os.makedirs(os.path.join(DATA_DIR,k),exist_ok=True)
+        request = urllib.request.Request(url.geturl(),headers=USER_AGENT)
+        response = urllib.request.urlopen(request,timeout=TIMEOUT).read()
+        page_html: html.HtmlElement = html.fromstring(response)
 
-        url: ParseResult
-        for url in v:
-            progress.update()
-            progress.refresh()
+        html_titles: list[html.HtmlElement] = page_html.find_class('cs-entry__title')
+        if len(html_titles) != 1:
+            print(" title elements on page !=1.")
+            title = ''
+        else:
+            html_title: html.HtmlElement = html_titles[0]
+            title: str = cast(html.HtmlElement,html_title.find('span')).text_content()
 
-            request = urllib.request.Request(url.geturl(),headers=USER_AGENT)
-            response = urllib.request.urlopen(request,timeout=TIMEOUT).read()
-            page_html: html.HtmlElement = html.fromstring(response)
-            html_title: html.HtmlElement = cast(html.HtmlElement,page_html.find('./head/title'))
-            html_content_elements: list[html.HtmlElement] = page_html.find_class('entry-content')
-
-            if len(html_content_elements) > 1:
-                raise RuntimeError("found multiple 'entry-content' elements on page")
-
-            html_content: html.HtmlElement = html_content_elements[0]
-
-            title: str = cast(str,html_title.text)
-            title = title.removesuffix('| Nordic Model Now!')
-
-            tqdm.write(f'{url.geturl()}')
-            tqdm.write(f'\ttitle: {title}')
-            file_name = urllib.parse.unquote(url.path.strip('/')).replace('/','-')
-            file_path = os.path.join(DATA_DIR,k,file_name+'.txt')
-            tqdm.write(f'\tsave to "{file_path}"')
-
+        html_content_elements: list[html.HtmlElement] = page_html.find_class('entry-content')
+        if len(html_content_elements) != 1:
+            raise RuntimeError("'entry-content' elements on page !=1.")
+        html_content: html.HtmlElement = html_content_elements[0]
             
-            for e in chain(
-                html_content.find_class('sharedaddy'), #drop 'share this' or 'like this' elements
-                html_content.find_class('robots-nocontent') # remove e.g. 'sharing' section or anythintg else as a catch all
-            ):
-                e.drop_tree()
 
-            with open(file_path,'w') as f:
-                #f.write(url.geturl()  +'\n')
-                f.write(title + '\n\n')
+        wrote_page_url = False
+        for a in page_html.xpath('//a[contains(@class, "wp-block-file__button")][@download]'):
+            download_url: str = a.get("href")
+            download_filename = unquote(os.path.basename(urlparse(download_url).path))
+            download_filepath = os.path.join(DATA_DIR,'downloads',download_filename)
 
-                extract_text(html_content,f) 
+            request = urllib.request.Request(download_url, headers=USER_AGENT)
+            data = urllib.request.urlopen(request, timeout=TIMEOUT).read()
+            with open(download_filepath, "wb") as f:
+                f.write(data)
+
+            with open(os.path.join(DATA_DIR,'download_map.log'),'+a') as f:
+                if not wrote_page_url:
+                    f.write(url.geturl()+'\n')
+                    wrote_page_url = True
+                f.write('\t' + download_filename + '\n')
+
+            print("saved", download_filename)
+
+            #extract text
+            print(f"extract text from '{download_filepath}'")
+            os.makedirs(os.path.join(DATA_DIR,'downloads'),exist_ok=True)
+            reader = PdfReader(download_filepath)
+
+            reader = PdfReader(download_filepath)
+            text = "\n".join(page.extract_text() for page in reader.pages)
+            with open(os.path.join(DATA_DIR,'downloads','text',download_filename + '.txt'),'w') as f:
+                f.write(text)
+
+
+        tqdm.write(f'{url.geturl()}')
+        tqdm.write(f'\ttitle: {title}')
+        file_name = urllib.parse.unquote(url.path.strip('/')).replace('/','-')
+        file_path = os.path.join(DATA_DIR,'posts',file_name+'.txt')
+        tqdm.write(f'\tsave to "{file_path}"')
+
+        
+        for e in chain(
+            html_content.find_class('sharedaddy'), #drop 'share this' or 'like this' elements
+            html_content.find_class('robots-nocontent') # remove e.g. 'sharing' section or anythintg else as a catch all
+        ):
+            e.drop_tree()
+
+        with open(os.path.join(DATA_DIR,'posts_map.log'),'+a') as f:
+            f.write(url.geturl()+'\n')
+            f.write('\t' + file_name + '\n')
+
+        with open(file_path,'w') as f:
+            #f.write(url.geturl()  +'\n')
+            f.write(title + '\n\n')
+
+            extract_text(html_content,f) 
 
 
 if __name__ == '__main__':
